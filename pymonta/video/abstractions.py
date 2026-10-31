@@ -1,7 +1,12 @@
+"""
+To-do documentation
+"""
+
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
+from pymonta.tools import fps, needs_timebase_patch
 from pymonta.video.filters import (
     Filter,
     TransitionMethod,
@@ -11,6 +16,8 @@ from pymonta.video.filters import (
     _AudioTrim,
     _ChangeAudioSpeed,
     _ChangeVideoSpeed,
+    _PatchAudioTimebase,
+    _PatchVideoTimebase,
     _time_converter,
     _TransitionMeta,
     _VideoConcat,
@@ -98,14 +105,25 @@ class Video:
 
 
 class Clip:
-    def __init__(self, video_path: str, filters: Sequence[Filter]) -> None:
+    def __init__(self, video_path: str) -> None:
         self.video = Video(video_path)
-        self.filters = filters
-        self.baked_path = None
+        self.filters = []
+        # self.baked_path = None
 
-    def bake(self) -> None:
-        self.baked_path = bake_filters(self.video.path, self.filters)
-        self.video.duration = get_duration(self.baked_path)
+    def add_filters(self, filters: Sequence[Filter], /, dont_bake=False):
+        self.filters = filters
+        if not dont_bake:
+            self._bake()
+
+    def _bake(self) -> None:
+        if len(self.filters) == 0:
+            # nothing to bake
+            # self.baked_path = self.video.path
+            return
+        baked_path = bake_filters(self.video.path, self.filters)
+
+        self.video = Video(baked_path)
+        self.filters = []
 
 
 class Scene:
@@ -114,40 +132,43 @@ class Scene:
         self._clip_stack = [self.root]
         self._head: Clip | None = None
 
-    def bake_clips(self) -> None:
-        for clip in self._clip_stack:
-            if not clip.baked_path:
-                clip.bake()
-
     def add_clip(
         self, clip: Clip, concat_method: ClipTransition | ClipConcat | None = None
     ) -> None:
         if not concat_method:
             concat_method = ClipConcat()
         self._clip_stack.append(clip)
-        self.bake_clips()
-        assert clip.baked_path
-        assert self.root.baked_path
+        current_root = self.root if not self._head else self._head
         if isinstance(concat_method, ClipTransition):
+            if needs_timebase_patch(clip.video.path, current_root.video.path):
+                clip.add_filters(
+                    [
+                        _PatchVideoTimebase(int(fps(current_root.video.path))),
+                        _PatchAudioTimebase(),
+                    ]
+                )
+                current_root.add_filters(
+                    [
+                        _PatchVideoTimebase(int(fps(clip.video.path))),
+                        _PatchAudioTimebase(),
+                    ]
+                )
+
             glue_filters = [
                 *concat_method.use(
-                    clip.baked_path,
+                    clip.video.path,
                     _TransitionMeta(
                         concat_method.method,
                         concat_method.duration,
-                        self.root.video.duration
-                        if not self._head
-                        else self._head.video.duration,
+                        current_root.video.duration,
                     ),
                 )
             ]
         else:
-            glue_filters = [*concat_method.use(clip.baked_path)]
+            glue_filters = [*concat_method.use(clip.video.path)]
 
-        if not self._head:
-            self._head = Clip(bake_filters(self.root.baked_path, glue_filters), [])
-        else:
-            self._head = Clip(bake_filters(self._head.video.path, glue_filters), [])
+        self._head = Clip(bake_filters(current_root.video.path, glue_filters))
+        self._head.add_filters([])
 
     def show_timeline(self) -> str:
         res_str = []
@@ -160,14 +181,8 @@ class Scene:
         return "".join(res_str)
 
     def render(self, output_path: str) -> str:
-        self.bake_clips()
-        assert self.root.baked_path
-        res = None
-        if not self._head:
-            res = self.root.baked_path
-        else:
-            res = self._head.video.path
+        current_root = self.root if not self._head else self._head
         if Path(output_path).exists():
             raise RuntimeError("Output file exists. Please handle it manualy.")
-        shutil.copy(res, output_path)
+        shutil.move(current_root.video.path, output_path)
         return output_path

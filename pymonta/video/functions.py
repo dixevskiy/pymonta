@@ -16,20 +16,22 @@ import asyncio
 import hashlib
 import logging
 import re
+import subprocess
 from collections.abc import Sequence
 from itertools import count
 from pathlib import Path
 
-import cv2
 from ffmpeg.asyncio import FFmpeg
 from ffmpeg.progress import Progress
 from PIL import Image, ImageDraw, ImageFont
-from scenedetect import ContentDetector, detect
 
+from pymonta.tools import _is_ffmpeg_present
 from pymonta.video.filters import (
     Filter,
     Media,
     Pipe,
+    _AudioCut,
+    _VideoCut,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -112,31 +114,48 @@ def _parse_silence_metadata(filepath: str) -> list[tuple[float, float]]:
 
 
 def get_duration(video_path: str) -> int:
-    """Retrieve the duration of a video in whole seconds using OpenCV.
-
-    The duration is computed as total frame count divided by frames per second,
-    rounded to the nearest integer.
+    """Retrieve the duration of a video in whole seconds using FFprobe.
 
     Args:
         video_path: Path to the video file.
 
     Returns:
         Duration in seconds (integer).
-
-    Raises:
-        cv2.error: If the video cannot be opened.
     """
-    v = cv2.VideoCapture(video_path)
-    frames = v.get(cv2.CAP_PROP_FRAME_COUNT)
-    fps = v.get(cv2.CAP_PROP_FPS)
-    return round(frames / fps)
+    res = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            video_path,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return round(float(res.stdout.decode("utf-8")))
 
 
 def build_pipelines(filters: Sequence[Filter]) -> tuple[Pipe, Pipe]:
     vout = Pipe("vout")
     aout = Pipe("aout")
 
-    # build the filter graph (reverse order to chain correctly)
+    # QoL make cuts intuitive.
+    # Without this fix due to some Pipe magic users must pass closest to the end cut first, this's not how people cut videos.
+    cut_indices = [
+        i for i, f in enumerate(filters) if isinstance(f, (_VideoCut, _AudioCut))
+    ]
+    sorted_cuts = sorted(
+        (filters[i] for i in cut_indices),
+        key=lambda f: f.start_time,  # pyright: ignore[reportAttributeAccessIssue]
+        reverse=True,
+    )
+    for idx, cut in zip(cut_indices, sorted_cuts):
+        filters[idx] = cut  # pyright: ignore[reportIndexIssue]
+
     LOGGER.debug(f"Recieved filtres: {[type(f).__name__ for f in filters]}")
     for filter in reversed(filters):
         if filter.stream_type == "audio":
@@ -196,6 +215,8 @@ def compose(
         - The filter order matters.
     """
 
+    _is_ffmpeg_present()
+
     # Used for correct automatic ID assignment for additional Media instances.
     # Starts from 1 because the main video feed has ID 0.
     _ids = count(1)
@@ -249,7 +270,7 @@ def compose(
 def render_text(
     text: str,
     font_path: str | None = None,
-    font_size: int = 34,
+    font_size: int = 512,
     color: str = "white",
     bg_color: tuple[int, int, int, int] = (0, 0, 0, 0),  # прозрачный по умолчанию
     align: str = "center",
@@ -302,9 +323,14 @@ def render_text(
         LOGGER.debug(f"Cache hit of text image: {output_path}")
         return str(output_path)
 
-    font = ImageFont.truetype(
-        font_path or "Pillow/Tests/fonts/DejaVuSans.ttf", font_size
-    )
+    if font_path:
+        font = ImageFont.truetype(font_path, font_size)
+    else:
+        LOGGER.warning(
+            "Using default Pillow font. This can produce undefined behavior and bugs."
+        )
+        font = ImageFont.load_default()
+        font.size = font_size  # pyright: ignore[reportAttributeAccessIssue]
 
     # Wrap long lines
     if len(text) > wraplength:
@@ -384,20 +410,6 @@ def digest_pillow(
     pillow_image.save(output_path)
     LOGGER.info(f"Cached image: {output_path}")
     return str(output_path)
-
-
-def detect_scenes(video_path: str, threshold: int = 27) -> list[tuple[float, float]]:
-    """
-    Wrapper around scenedetect library
-
-    Returns:
-        - list of tuples with floats which represent time of start and end of scene in seconds.
-    """
-    scene_list = detect(video_path, ContentDetector(threshold))
-    res = []
-    for scene in scene_list:
-        res.append((scene[0].get_seconds(), scene[1].get_seconds()))
-    return res
 
 
 def bake_filters(input_file: str, filters: Sequence[Filter]) -> str:

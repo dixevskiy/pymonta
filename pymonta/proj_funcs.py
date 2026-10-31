@@ -15,6 +15,8 @@ The default script includes:
 
 from pathlib import Path
 
+from pymonta.tools import _is_ffmpeg_present
+
 DEFAULT_SCRIPT = """
 # This is a python script! Yes, you can edit videos with Python now!
 # Moreover, you can modify and interfere with the mere lib you using to edit videos.
@@ -39,7 +41,8 @@ video_filters = [
     VideoOverlay(render_text("Hello world!"), "10s", Locations.CENTER),
 ]
 
-clip1 = Clip("input.mp4", video_filters)
+clip1 = Clip("input.mp4")
+clip1.add_filters(video_filters)
 
 scene = Scene(clip1)
 
@@ -64,6 +67,9 @@ def generate_project(proj_dir: str) -> None:
         OSError: If the directory cannot be created or the script file cannot
             be written.
     """
+    # crash program if there's no ffmpeg/ffprobe in system
+    _is_ffmpeg_present()
+
     proj_path = Path(proj_dir)
     proj_path.mkdir(exist_ok=True, parents=True)
     paths = proj_path / "texts"

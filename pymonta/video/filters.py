@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from enum import Enum
 from string import Template
 
+from pymonta.tools import _time_converter, _time_difference
+
 
 class Locations(Enum):
     """Predefined positions for image overlay (used by `VideoOverlay`).
@@ -273,37 +275,6 @@ class Filter(ABC):
         """
 
 
-def _time_converter(human_time: str) -> int:
-    """Convert a human readable time string to seconds (integer).
-
-    Supported formats:
-        - `"0:1:20"` → 80 seconds
-        - `"1m20s"` → 80 seconds
-        - `"1h2m3s"` → 3723 seconds
-        - `"80"` → 80 seconds
-
-    Args:
-        human_time: The time string.
-
-    Returns:
-        Total seconds as an integer.
-
-    Raises:
-        ValueError: If the format is unrecognised.
-    """
-    human_time = human_time.replace("s", "")
-    if ":" in human_time:
-        hours, min, sec = human_time.split(":")
-        return int(hours) * 3600 + int(min) * 60 + int(sec)
-    if "m" in human_time and "h" not in human_time:
-        min, sec = human_time.split("m")
-        return int(min) * 60 + int(sec)
-    if "h" in human_time:
-        hours, min, sec = human_time.replace("h", ":").replace("m", ":").split(":")
-        return int(hours) * 3600 + int(min) * 60 + int(sec)
-    return int(human_time)
-
-
 @video_filter
 class VideoOverlay(Filter, Media):
     """Filter to overlay a video stream on a base video stream.
@@ -317,8 +288,9 @@ class VideoOverlay(Filter, Media):
         overlay_path: str,
         start_time: str,
         location: Locations | tuple[int, int],
-        size: int = 320,
         /,
+        size: int = 320,
+        opacity: float = 1.0,
         end_time: str | None = None,
     ) -> None:
         """Initialise a video overlay filter.
@@ -342,16 +314,30 @@ class VideoOverlay(Filter, Media):
         self.end_time = (
             self.start_time + 5 if end_time is None else _time_converter(end_time)
         )
+        self.opacity = opacity
+        if 0 > self.opacity > 1.0:
+            raise RuntimeError("Opacity must be between 0 and 1.0")
 
     @property
     def path(self) -> str:
         return self.o_path
 
+    # def apply(self) -> Template:
+    #     if self.media_id is None:
+    #         raise RuntimeError(f"Insertion ID for image {self.path} was not set.")
+    #     return Template(
+    #         f"[{self.media_id}:v]scale={self.size}:-2,format=rgba[img];[$input][img]overlay={self.location}:enable='between(t,{self.start_time},{self.end_time})':alpha=premultiplied[$output];"
+    #     )
     def apply(self) -> Template:
         if self.media_id is None:
             raise RuntimeError(f"Insertion ID for image {self.path} was not set.")
+        alpha = f",colorchannelmixer=aa={self.opacity:g}" if self.opacity < 1.0 else ""
+
         return Template(
-            f"[{self.media_id}:v]scale={self.size}:-2,format=rgba[img];[$input][img]overlay={self.location}:enable='between(t,{self.start_time},{self.end_time})':alpha=premultiplied[$output];"
+            f"[{self.media_id}:v]scale={self.size}:-2:flags=lanczos,"
+            f"format=rgba{alpha}[img];"
+            f"[$input][img]overlay={self.location}"
+            f":enable='between(t,{self.start_time},{self.end_time})'[$output];"
         )
 
 
@@ -521,13 +507,17 @@ class InsertAudio(Filter, Media):
         self.audio_path = audio_path
         self.volume = volume
         self.start_time = _time_converter(start_time)
-        self.end_time = _time_converter(end_time)
+        self.duration = _time_difference(self.start_time, end_time)
+
+    @property
+    def path(self) -> str:
+        return self.audio_path
 
     def apply(self) -> Template:
         if self.media_id is None:
             raise RuntimeError(f"Insertion ID for audio {self.path} was not set.")
         return Template(
-            f"[{self.media_id}:a]atrim=0:{self.end_time},adelay={self.start_time * 1000}:all=1,volume={self.volume}[{self.media_id}_inserted];[$input][{self.media_id}_inserted]amix=inputs=2:duration=first[$output];"
+            f"[{self.media_id}:a]atrim=0:{self.duration},adelay={self.start_time * 1000}:all=1,volume={self.volume}[{self.media_id}_inserted];[$input][{self.media_id}_inserted]amix=inputs=2:duration=first[$output];"
         )
 
 
@@ -654,3 +644,27 @@ class _TransitionMeta:
     method: TransitionMethod
     duration: float
     first_video_duration: int
+
+
+@video_filter
+class _PatchVideoTimebase(Filter):
+    def __init__(self, frame_rate: int | None = None, timebase: str = "AVTB") -> None:
+        self.frame_rate = frame_rate
+        self.timebase = timebase
+
+    def apply(self) -> Template:
+        fps = f"fps={self.frame_rate}," if self.frame_rate is not None else ""
+        return Template(
+            f"[$input]{fps}settb={self.timebase},setpts=PTS-STARTPTS[$output];"
+        )
+
+
+@audio_filter
+class _PatchAudioTimebase(Filter):
+    def __init__(self, timebase: str = "AVTB") -> None:
+        self.timebase = timebase
+
+    def apply(self) -> Template:
+        return Template(
+            f"[$input]asettb={self.timebase},asetpts=PTS-STARTPTS[$output];"
+        )
