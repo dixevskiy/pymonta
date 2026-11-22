@@ -1,7 +1,12 @@
+"""
+Core video editing abstractions (Clip, Scene, Trim, Cut, Transitions).
+"""
+
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
+from pymonta.tools import fps, needs_timebase_patch
 from pymonta.video.filters import (
     Filter,
     TransitionMethod,
@@ -11,6 +16,8 @@ from pymonta.video.filters import (
     _AudioTrim,
     _ChangeAudioSpeed,
     _ChangeVideoSpeed,
+    _PatchAudioTimebase,
+    _PatchVideoTimebase,
     _time_converter,
     _TransitionMeta,
     _VideoConcat,
@@ -52,41 +59,17 @@ class ClipSpeed:
 
 
 class Trim:
-    """Factory that returns a tuple of audio and video trim filters.
-
-    The returned filters keep only the specified time range.
-    """
-
-    def __new__(cls, start_time: str, end_time: str) -> tuple[_AudioTrim, _VideoTrim]:
-        """Create a pair of `_AudioTrim` and `_VideoTrim` filters.
-
-        Args:
-            start_time: Start of the segment to keep (human-readable).
-            end_time: End of the segment to keep (human-readable).
-
-        Returns:
-            A tuple `(_AudioTrim, _VideoTrim)`.
-        """
+    def __new__(
+        cls, start_time: str | int, end_time: str | int
+    ) -> tuple[_AudioTrim, _VideoTrim]:
         s, e = _time_converter(start_time), _time_converter(end_time)
         return (_AudioTrim(s, e), _VideoTrim(s, e))
 
 
 class Cut:
-    """Factory that returns a tuple of audio and video cut filters.
-
-    The returned filters remove the specified time range from both streams.
-    """
-
-    def __new__(cls, start_time: str, end_time: str) -> tuple[_AudioCut, _VideoCut]:
-        """Create a pair of `_AudioCut` and `_VideoCut` filters.
-
-        Args:
-            start_time: Start of the segment to remove (human-readable).
-            end_time: End of the segment to remove (human-readable).
-
-        Returns:
-            A tuple `(_AudioCut, _VideoCut)`.
-        """
+    def __new__(
+        cls, start_time: str | int, end_time: str | int
+    ) -> tuple[_AudioCut, _VideoCut]:
         s, e = _time_converter(start_time), _time_converter(end_time)
         return (_AudioCut(s, e), _VideoCut(s, e))
 
@@ -98,14 +81,25 @@ class Video:
 
 
 class Clip:
-    def __init__(self, video_path: str, filters: Sequence[Filter]) -> None:
+    def __init__(self, video_path: str) -> None:
         self.video = Video(video_path)
-        self.filters = filters
-        self.baked_path = None
+        self.filters: list[Filter] = []
+        self._is_baked = False
 
-    def bake(self) -> None:
-        self.baked_path = bake_filters(self.video.path, self.filters)
-        self.video.duration = get_duration(self.baked_path)
+    def add_filters(
+        self, filters: Sequence[Filter], /, dont_bake: bool = False
+    ) -> None:
+        self.filters = list(filters)
+        if not dont_bake:
+            self._bake()
+
+    def _bake(self) -> None:
+        if not self.filters:
+            return
+        baked_path = bake_filters(self.video.path, self.filters)
+        self.video = Video(baked_path)
+        self.filters = []
+        self._is_baked = True
 
 
 class Scene:
@@ -114,40 +108,44 @@ class Scene:
         self._clip_stack = [self.root]
         self._head: Clip | None = None
 
-    def bake_clips(self) -> None:
-        for clip in self._clip_stack:
-            if not clip.baked_path:
-                clip.bake()
-
     def add_clip(
         self, clip: Clip, concat_method: ClipTransition | ClipConcat | None = None
     ) -> None:
         if not concat_method:
             concat_method = ClipConcat()
         self._clip_stack.append(clip)
-        self.bake_clips()
-        assert clip.baked_path
-        assert self.root.baked_path
+        current_root = self.root if not self._head else self._head
         if isinstance(concat_method, ClipTransition):
+            if needs_timebase_patch(clip.video.path, current_root.video.path):
+                clip.add_filters(
+                    [
+                        _PatchVideoTimebase(int(fps(current_root.video.path))),
+                        _PatchAudioTimebase(),
+                    ]
+                )
+                current_root.add_filters(
+                    [
+                        _PatchVideoTimebase(int(fps(clip.video.path))),
+                        _PatchAudioTimebase(),
+                    ]
+                )
+
             glue_filters = [
                 *concat_method.use(
-                    clip.baked_path,
+                    clip.video.path,
                     _TransitionMeta(
                         concat_method.method,
                         concat_method.duration,
-                        self.root.video.duration
-                        if not self._head
-                        else self._head.video.duration,
+                        current_root.video.duration,
                     ),
                 )
             ]
         else:
-            glue_filters = [*concat_method.use(clip.baked_path)]
+            glue_filters = [*concat_method.use(clip.video.path)]
 
-        if not self._head:
-            self._head = Clip(bake_filters(self.root.baked_path, glue_filters), [])
-        else:
-            self._head = Clip(bake_filters(self._head.video.path, glue_filters), [])
+        self._head = Clip(bake_filters(current_root.video.path, glue_filters))
+        self._head._is_baked = True
+        self._head.add_filters([])
 
     def show_timeline(self) -> str:
         res_str = []
@@ -155,19 +153,26 @@ class Scene:
             res_str.append(f"{clip.video.path} ({clip.video.duration} seconds) -> ")
         res_str.append("END")
         res_str.append(
-            f"\nTotal duration: {sum([x.video.duration for x in self._clip_stack])} seconds"
+            f"\nTotal duration: {sum(x.video.duration for x in self._clip_stack)} seconds"
         )
         return "".join(res_str)
 
     def render(self, output_path: str) -> str:
-        self.bake_clips()
-        assert self.root.baked_path
-        res = None
-        if not self._head:
-            res = self.root.baked_path
+        current_root = self.root if not self._head else self._head
+        out_p = Path(output_path)
+        if out_p.exists():
+            raise RuntimeError("Output file exists. Please handle it manually.")
+
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+
+        # Bake any pending filters
+        if current_root.filters:
+            current_root._bake()
+
+        # If it's a baked cache file, move it; if it's the original video, copy to preserve it
+        if getattr(current_root, "_is_baked", False):
+            shutil.move(current_root.video.path, output_path)
         else:
-            res = self._head.video.path
-        if Path(output_path).exists():
-            raise RuntimeError("Output file exists. Please handle it manualy.")
-        shutil.copy(res, output_path)
+            shutil.copy2(current_root.video.path, output_path)
+
         return output_path

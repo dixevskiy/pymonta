@@ -2,30 +2,39 @@
 
 > Python Montage
 
-Video redacting library built on top of ffmpeg, whisper and opencv for the nerds.
+Toolset for declarative video montage built on top of ffmpeg.
 
-It was built for personal usage, but I decided to make it open-source from the start.
+__Pymonta is experimental software, public API is a subject to change.__
 
 # Dependencies
 
 - ffmpeg (specific version to be specified)
 
-## Current features
+## Features
 
-- Speech recognition
-- Automatic subtitles (srt) generation
 - Keyword search in transcription with timestamps
-- Filter based declaritive editing
+- Clip based structuring 
 - Integration with Pillow
-- Wrapper around scenedetect
+
+### Optional features
+
+```bash
+pip install pymonta[speech]
+```
+
+- Speech recognition with whisper
+- Automatic subtitles (srt) generation
 
 # Roadmanp
 
-## Planned features
+## Work in progress
 
-- Transition effects
-- Track based editing
 - Tests for code
+
+## Planned changes
+
+- Render optimisation 
+- Reduce ffmpeg invocation 
 
 # How to use
 

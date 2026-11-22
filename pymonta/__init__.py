@@ -23,7 +23,7 @@ Subpackages:
 """
 
 # Import core types and functions for easy access
-from pymonta.jsons import deserialize, is_serializable, serialize
+from pymonta.jsons import deserialize, serialize
 
 # from pymonta.speech import transcribe_file, generate_srt, find_keywords
 from pymonta.proj_funcs import generate_project
@@ -91,7 +91,6 @@ __all__ = [
     "digest_pillow",
     "generate_project",
     "get_duration",
-    "is_serializable",
     "render_text",
     "serialize",
     "video_filter",
