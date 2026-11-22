@@ -1,5 +1,7 @@
-from tests.meta_functions_tests import *
-from tests.video_clips_tests import *
-from tests.video_functions_tests import *
+import unittest
 
-unittest.main()
+if __name__ == "__main__":
+    loader = unittest.TestLoader()
+    suite = loader.discover(start_dir="tests", pattern="*_tests.py")
+    runner = unittest.TextTestRunner(verbosity=2)
+    runner.run(suite)

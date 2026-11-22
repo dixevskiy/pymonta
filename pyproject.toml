@@ -1,15 +1,12 @@
 [project]
 name = "pymonta"
-version = "2.0.0"
+version = "2.0.1"
 description = "Video editing library for nerds"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.10"
 dependencies = [
-#    "opencv-python>=5.0.0.93",
-    "pillow>=12.3.0",
+    "pillow>=10.0.0",
     "python-ffmpeg>=2.0.12",
-#    "scenedetect>=0.7.1",
-#    "whisper-timestamped>=1.15.9",
 ]
 
 [project.optional-dependencies]
@@ -19,11 +16,21 @@ speech = ["whisper-timestamped>=1.15.9"]
 "Homepage" = "https://codeberg.org/dixevskiy/pymonta"
 "Bug Tracker" = "https://codeberg.org/dixevskiy/pymonta/issues"
 
-
 [dependency-groups]
 dev = [
     "ruff>=0.16.2",
+    "coverage>=7.4.0",
+    "pytest>=8.0.0",
+    "pytest-cov>=4.1.0",
 ]
+
+[tool.coverage.run]
+source = ["pymonta"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
 
 [project.scripts]
 pymonta = "pymonta.cli:main"
