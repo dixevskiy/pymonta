@@ -5,6 +5,7 @@ Video composition and silence detection utilities built on FFmpeg.
 import asyncio
 import hashlib
 import logging
+import os
 import subprocess
 from collections.abc import Sequence
 from itertools import count
@@ -145,19 +146,42 @@ def compose(
     return ffmpeg
 
 
+def _find_system_font() -> str | None:
+    """Find a readable TrueType font available in common system paths."""
+    candidates = [
+        # Linux
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        # macOS
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/Library/Fonts/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        # Windows
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "C:\\Windows\\Fonts\\calibri.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return None
+
+
 def render_text(
     text: str,
     font_path: str | None = None,
-    font_size: int = 512,
+    font_size: int = 48,
     color: str = "white",
     bg_color: tuple[int, int, int, int] = (0, 0, 0, 0),
     align: str = "center",
     wraplength: int = 32,
 ) -> str:
-    """Render text to a PNG image with transparent background and caching."""
+    """Render text to a PNG image with high clarity, proper font lookup, and caching."""
+    resolved_font_path = font_path or _find_system_font()
+
     m = hashlib.sha1()
     unique_text_desc = (
-        f"{text}{font_size}{bg_color}{color}{align}{font_path}{wraplength}"
+        f"{text}{font_size}{bg_color}{color}{align}{resolved_font_path}{wraplength}"
     )
     m.update(unique_text_desc.encode("utf-8"))
     img_hash = m.hexdigest()
@@ -169,14 +193,18 @@ def render_text(
         LOGGER.debug(f"Cache hit of text image: {output_path}")
         return str(output_path)
 
-    if font_path:
-        font = ImageFont.truetype(font_path, font_size)
+    if resolved_font_path:
+        font = ImageFont.truetype(resolved_font_path, font_size)
     else:
+        LOGGER.warning(
+            "No system TTF font found. Falling back to default bitmap font, quality may be low."
+        )
         try:
             font = ImageFont.load_default(size=font_size)
         except TypeError:
             font = ImageFont.load_default()
 
+    # Wrap long lines
     if len(text) > wraplength:
         text = text.replace("\n", "@@ ")
         words = text.split()
@@ -202,14 +230,26 @@ def render_text(
     text_width = bbox[2] - bbox[0]
     text_height = bbox[3] - bbox[1]
 
-    img_width = max(1, text_width + 20)
-    img_height = max(1, text_height + 20)
+    # Добавляем достаточные отступы, чтобы глифы не срезались
+    padding_x = int(font_size * 0.5)
+    padding_y = int(font_size * 0.4)
+    img_width = max(1, text_width + padding_x * 2)
+    img_height = max(1, text_height + padding_y * 2)
 
     size = (int(img_width), int(img_height))
     img = Image.new("RGBA", size, bg_color)
     draw = ImageDraw.Draw(img)
-    draw.text((size[0] // 2, size[1] // 2), text, color, font, align=align, anchor="mm")
-    img.save(output_path)
+
+    # Отрисовываем по центру сглаженный текст
+    draw.text(
+        (size[0] // 2, size[1] // 2),
+        text,
+        fill=color,
+        font=font,
+        align=align,
+        anchor="mm",
+    )
+    img.save(output_path, format="PNG")
     return str(output_path)
 
 

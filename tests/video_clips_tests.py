@@ -2,15 +2,15 @@ import unittest
 from unittest.mock import patch
 
 from pymonta import (
-    Clip,
     ClipConcat,
     ClipSpeed,
     ClipTransition,
     Cut,
     Locations,
-    Scene,
+    MontageClip,
     Trim,
     VideoOverlay,
+    _Scene,
 )
 from pymonta.video.filters import TransitionMethod
 
@@ -22,7 +22,7 @@ class TestVideoClips(unittest.TestCase):
             *Trim("1", "5"),
             VideoOverlay("dummy.png", "1", Locations.CENTER),
         ]
-        clip = Clip("fake_input.mp4")
+        clip = MontageClip("fake_input.mp4")
         clip.add_filters(vf, dont_bake=True)
 
         self.assertEqual(clip.video.duration, 30)
@@ -31,9 +31,9 @@ class TestVideoClips(unittest.TestCase):
 
     @patch("pymonta.video.abstractions.get_duration", return_value=30)
     def test_scene_creation_and_timeline(self, mock_dur):
-        clip1 = Clip("fake1.mp4")
-        clip2 = Clip("fake2.mp4")
-        scene = Scene(clip1)
+        clip1 = MontageClip("fake1.mp4")
+        clip2 = MontageClip("fake2.mp4")
+        scene = _Scene(clip1)
         self.assertEqual(scene.root, clip1)
 
         with patch(

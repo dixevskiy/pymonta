@@ -28,15 +28,14 @@ from pymonta.jsons import deserialize, serialize
 # from pymonta.speech import transcribe_file, generate_srt, find_keywords
 from pymonta.proj_funcs import generate_project
 from pymonta.video.abstractions import (
-    Clip,
     ClipConcat,
     ClipSpeed,
     ClipTransition,
     Cut,
-    Scene,
     Trim,
     Video,
 )
+from pymonta.video.dsl import MontageClip, MontageScene
 from pymonta.video.filters import (
     ChangeVolume,
     Filter,
@@ -64,7 +63,6 @@ from pymonta.video.functions import (
 
 __all__ = [
     "ChangeVolume",
-    "Clip",
     "ClipConcat",
     "ClipSpeed",
     "ClipTransition",
@@ -74,11 +72,12 @@ __all__ = [
     "InsertAudio",
     "Locations",
     "Media",
+    "MontageClip",
+    "MontageScene",
     "MuteRange",
     "NewAudio",
     "Pipe",
     "RemoveAudio",
-    "Scene",
     "Trim",
     "Video",
     "VideoAdjustments",

@@ -80,7 +80,7 @@ class Video:
         self.duration = get_duration(path)
 
 
-class Clip:
+class _Clip:
     def __init__(self, video_path: str) -> None:
         self.video = Video(video_path)
         self.filters: list[Filter] = []
@@ -102,14 +102,14 @@ class Clip:
         self._is_baked = True
 
 
-class Scene:
-    def __init__(self, root_clip: Clip) -> None:
+class _Scene:
+    def __init__(self, root_clip: _Clip) -> None:
         self.root = root_clip
         self._clip_stack = [self.root]
-        self._head: Clip | None = None
+        self._head: _Clip | None = None
 
     def add_clip(
-        self, clip: Clip, concat_method: ClipTransition | ClipConcat | None = None
+        self, clip: _Clip, concat_method: ClipTransition | ClipConcat | None = None
     ) -> None:
         if not concat_method:
             concat_method = ClipConcat()
@@ -143,7 +143,7 @@ class Scene:
         else:
             glue_filters = [*concat_method.use(clip.video.path)]
 
-        self._head = Clip(bake_filters(current_root.video.path, glue_filters))
+        self._head = _Clip(bake_filters(current_root.video.path, glue_filters))
         self._head._is_baked = True
         self._head.add_filters([])
 

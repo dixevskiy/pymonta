@@ -196,7 +196,7 @@ class VideoOverlay(Filter, Media):
         start_time: str | int,
         location: Locations | tuple[int, int],
         /,
-        size: int = 320,
+        size: int | None = None,
         opacity: float = 1.0,
         end_time: str | int | None = None,
     ) -> None:
@@ -222,12 +222,17 @@ class VideoOverlay(Filter, Media):
     def apply(self) -> Template:
         if self.media_id is None:
             raise RuntimeError(f"Insertion ID for image {self.path} was not set.")
+
+        scale_filter = (
+            f"scale={self.size}:-2:flags=lanczos," if self.size is not None else ""
+        )
         alpha = f",colorchannelmixer=aa={self.opacity:g}" if self.opacity < 1.0 else ""
 
         return Template(
-            f"[{self.media_id}:v]scale={self.size}:-2:flags=lanczos,"
+            f"[{self.media_id}:v]{scale_filter}"
             f"format=rgba{alpha}[img];"
             f"[$input][img]overlay={self.location}"
+            f":format=auto"
             f":enable='between(t,{self.start_time},{self.end_time})'[$output];"
         )
 
