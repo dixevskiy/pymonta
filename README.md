@@ -4,11 +4,9 @@
 
 Toolset for declarative video montage built on top of ffmpeg.
 
-__Pymonta is experimental software, public API is a subject to change.__
-
 # Dependencies
 
-- ffmpeg (specific version to be specified)
+- ffmpeg>=1.0
 
 ## Features
 
@@ -26,10 +24,6 @@ pip install pymonta[speech]
 - Automatic subtitles (srt) generation
 
 # Roadmanp
-
-## Work in progress
-
-- Tests for code
 
 ## Planned changes
 
